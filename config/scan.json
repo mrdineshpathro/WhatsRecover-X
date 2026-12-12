@@ -1,0 +1,8 @@
+{
+  "extensions": "",
+  "from_date": "",
+  "to_date": "",
+  "min_bytes": 0,
+  "max_bytes": null,
+  "reconnect_seconds": 10
+}

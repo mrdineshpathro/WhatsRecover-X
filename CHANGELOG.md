@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0 — scanner preview (2026-12-12)
+
+- Probe shared WhatsApp and Business roots, deduplicate mount aliases and support explicit removable storage and export folder grants.
+- Add canonical path checks, retry on the same authorized device, incremental hash provenance and date, extension and size filters.
+- Expose scan classifications, root diagnostics and inventory reports through the CLI and desktop.
+- See [scanner guide](docs/SCANNER.md) for usage and recovery limitations.
+
 ## 1.0.0 — development snapshot
 
 - Initial offline scan/index, chat parsing, archive import, selective export and reports.

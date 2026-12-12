@@ -1,6 +1,7 @@
 """Bounded parallel inventory with cancellable streaming and verified previews."""
 
 import hashlib
+import json
 import os
 import tempfile
 from collections import deque
@@ -11,7 +12,9 @@ from threading import Event
 
 from core.adb_manager import Phone
 from core.file_validator import MEDIA, inspect, kind
-from database.index import db, files, home, now, query
+from core.roots import identity, owner, relative
+from core.scan_options import Filters
+from database.index import db, files, home, now, query, roots
 
 
 class Control:
@@ -24,6 +27,13 @@ class Control:
         self.gate.wait()
         if self.cancelled:
             raise InterruptedError("Cancelled")
+
+    def pause(self) -> None:
+        if not self.cancelled:
+            self.gate.clear()
+
+    def resume(self) -> None:
+        self.gate.set()
 
     def stop(self):
         self.cancelled = True
@@ -59,9 +69,14 @@ def local(path: str, phone: Phone | None, control: Control | None = None):
                 "preview"
                 + (suffix if suffix[1:].isalnum() and len(suffix) < 16 else "")
             )
-            with phone.open(path) as (src, expected, modified), p.open("xb") as out:
-                if stream(src, out, control)[0] != expected:
-                    raise OSError("Interrupted phone transfer")
+
+            def fetch():
+                with phone.open(path) as (src, expected, modified), p.open("wb") as out:
+                    if stream(src, out, control)[0] != expected:
+                        raise OSError("Interrupted phone transfer")
+                return modified
+
+            modified = phone.retry(fetch)
             os.utime(p, (modified, modified))
             yield p
 
@@ -73,9 +88,18 @@ def source(row: dict, control: Control | None = None):
         Path(scan["root"])
     ):
         raise ValueError("Path left scan root")
-    with local(
-        row["path"], Phone(scan["serial"]) if scan["serial"] else None, control
-    ) as path:
+    phone = None
+    if scan["serial"]:
+        grants = roots(row["scan"])
+        permitted = tuple(
+            r["path"] for r in grants if r["access"] in ("accessible", "partial")
+        )
+        if grants:
+            owner(row["path"], permitted)
+        phone = Phone(
+            scan["serial"], permitted, check=control.check if control else None
+        )
+    with local(row["path"], phone, control) as path:
         yield path
 
 
@@ -87,32 +111,45 @@ def inventory(
     workers: int = 3,
     progress=None,
     control: Control | None = None,
+    *,
+    extra_roots: tuple[str, ...] = (),
+    filters: Filters | None = None,
 ) -> int:
     """A scan never writes into a source folder. Missing roots are not empty recoveries."""
     control = control or Control()
     if bool(folder) == bool(serial):
         raise ValueError("Choose one folder or authorized serial")
-    phone = Phone(serial) if serial else None
+    filters = filters or Filters()
+    if folder and (extra_roots or business):
+        raise ValueError("Extra Android roots and Business filtering require ADB")
+    phone = (
+        Phone(serial, extra_roots, business, filters.reconnect, control.check)
+        if serial
+        else None
+    )
     root = str(folder.resolve(strict=True)) if folder else "/sdcard"
     if folder and not Path(root).is_dir():
         raise NotADirectoryError(root)
 
     previous = {}
     if mode == "incremental":
-        if phone:
-            raise ValueError("Incremental indexing requires a local folder")
         prior = query(
-            "select id from scans where root=? and status='Complete' order by id desc limit 1",
+            "select id from scans where root=? and serial=? and status in ('Complete','Complete with errors') order by id desc limit 1",
             root,
+            serial,
         )
         if prior:
-            previous = {r["path"]: r for r in files(prior[0]["id"]) if r["sha256"]}
+            previous = {
+                (identity(r["path"]) if phone else r["path"]): r
+                for r in files(prior[0]["id"])
+                if r["sha256"]
+            }
     if folder and home().resolve().is_relative_to(Path(root)):
         raise ValueError("Scan a narrower folder outside the application index")
 
     def walk():
         if phone:
-            yield from phone.paths(business)
+            yield from phone.paths()
             return
 
         def fail(error):
@@ -134,6 +171,8 @@ def inventory(
     paths = []
     for path in walk():
         control.check()
+        if not filters.matches_name(path):
+            continue
         k = kind(path if phone else Path(path).relative_to(root).as_posix())
         if (
             (mode == "quick" and k == "other")
@@ -142,61 +181,86 @@ def inventory(
         ):
             continue
         paths.append(path)
-    if phone and not paths:
-        raise OSError(
-            "No matching accessible files. Check shared storage or use a mounted folder."
-        )
 
     def analyze(path):
         control.check()
-        rel = (
-            str(PurePosixPath(path).relative_to(root))
-            if phone
-            else Path(path).relative_to(root).as_posix()
-        )
+        rel = relative(path) if phone else Path(path).relative_to(root).as_posix()
         k = kind(rel)
         base = (sid, path, rel, k)
         try:
-            with local(path, phone, control) as p:
-                st = p.stat()
-                cached = previous.get(path)
-                if (
-                    cached
-                    and cached["size"] == st.st_size
-                    and cached["modified"] == st.st_mtime
-                ):
+            cached = previous.get(identity(path) if phone else path)
+            if filters.needs_stat or cached:
+                if phone:
+                    size, modified = phone.retry(lambda: phone.stat(path))
+                else:
+                    st = Path(path).stat()
+                    size, modified = st.st_size, st.st_mtime
+                if not filters.matches_stat(size, modified):
+                    return None
+                if cached and cached["size"] == size and cached["modified"] == modified:
+                    keys = (
+                        "size",
+                        "modified",
+                        "sha256",
+                        "md5",
+                        "mime",
+                        "status",
+                        "details",
+                        "visual",
+                    )
                     return (
                         *base,
-                        *(
-                            cached[key]
-                            for key in (
-                                "size",
-                                "modified",
-                                "sha256",
-                                "md5",
-                                "mime",
-                                "status",
-                                "details",
-                                "visual",
-                            )
-                        ),
+                        *(cached[key] for key in keys),
+                        cached["from_scan"] or cached["scan"],
                     )
+            with local(path, phone, control) as p:
+                st = p.stat()
+                if not filters.matches_stat(st.st_size, st.st_mtime):
+                    return None
                 with p.open("rb") as src:
                     size, sha, md5 = stream(src, control=control)
                 meta = inspect(p, k, mode == "deep")
                 if p.stat().st_mtime_ns != st.st_mtime_ns or st.st_size != size:
                     raise OSError("Changed during scan")
-                return (*base, size, st.st_mtime, sha, md5, *meta)
+                return (*base, size, st.st_mtime, sha, md5, *meta, None)
         except InterruptedError:
             raise
         except Exception as exc:
-            return (*base, 0, None, "", "", "", "Unreadable", type(exc).__name__, "")
+            return (
+                *base,
+                0,
+                None,
+                "",
+                "",
+                "",
+                "Unreadable",
+                type(exc).__name__,
+                "",
+                None,
+            )
 
     with db() as c:
         sid = c.execute(
             "insert into scans(created,root,serial,status) values(?,?,?,?)",
             (now(), root, serial, "Running"),
         ).lastrowid
+        scope = json.dumps(
+            {
+                "extensions": sorted(filters.extensions),
+                "from_date": filters.start,
+                "to_date": filters.end,
+                "min_bytes": filters.minimum,
+                "max_bytes": filters.maximum,
+                "business": business,
+            },
+            default=str,
+        )
+        c.execute("insert into scan_settings values(?,?,?)", (sid, mode, scope))
+        if phone:
+            c.executemany(
+                "insert into scan_roots values(?,?,?)",
+                [(sid, path, access) for path, access in phone.access.items()],
+            )
     status = "Interrupted"
     try:
         with (
@@ -209,9 +273,19 @@ def inventory(
             for i in range(len(paths)):
                 while len(queue) < 32 and (item := next(it, None)):
                     queue.append(pool.submit(analyze, item))
+                control.check()
                 row = queue.popleft().result()
-                total += row[4]
-                c.execute("insert into files values(NULL,?,?,?,?,?,?,?,?,?,?,?,?)", row)
+                if row is not None:
+                    total += row[4]
+                    inserted = c.execute(
+                        "insert into files values(NULL,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        row[:-1],
+                    )
+                    if row[-1] is not None:
+                        c.execute(
+                            "insert into reused values(?,?)",
+                            (inserted.lastrowid, row[-1]),
+                        )
                 if i % 100 == 0:
                     c.commit()
                 if progress:
@@ -223,6 +297,13 @@ def inventory(
             )
             else "Complete"
         )
+        if phone and phone.access:
+            if not any(v in ("accessible", "partial") for v in phone.access.values()):
+                status = "No accessible roots"
+            elif any(
+                v in ("denied", "unavailable", "partial") for v in phone.access.values()
+            ):
+                status = "Complete with errors"
         return sid
     finally:
         with db() as c:

@@ -13,7 +13,7 @@ cp packaging-linux/wa-recoverx.desktop "$app/usr/share/applications/"
 if [[ ${1:-deb} == deb ]]; then
   mkdir -p "$app/DEBIAN"
   cp packaging-linux/control "$app/DEBIAN/"
-  dpkg-deb --root-owner-group --build "$app" dist/wa-recoverx_1.0.0_amd64.deb
+  dpkg-deb --root-owner-group --build "$app" dist/wa-recoverx_1.1.0_amd64.deb
 elif [[ $1 == appimage ]]; then
   cp assets/wa-recoverx.svg packaging-linux/wa-recoverx.desktop packaging-linux/AppRun "$app/"
   ARCH=x86_64 appimagetool "$app" dist/WA-RecoverX-x86_64.AppImage

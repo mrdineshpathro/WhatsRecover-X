@@ -6,3 +6,4 @@ include .github/workflows/verify.yml
 recursive-include packaging-linux *
 recursive-include android_companion *.kt *.kts AndroidManifest.xml gradle.properties
 prune android_companion/app/build
+include config/scan.json

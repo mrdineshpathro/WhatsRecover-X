@@ -326,14 +326,17 @@ def test_adb_listing_and_quoting(monkeypatch):
 
     def shell(cmd):
         if cmd.startswith("if test"):
-            return "yes" if root + ";" in cmd else ""
-        if cmd.startswith("test -f"):
+            return "accessible" if root + ";" in cmd else "missing"
+        if "stat -c" in cmd:
             return "3 1560000000"
         return "ok"
 
     monkeypatch.setattr(phone, "shell", shell)
     monkeypatch.setattr(
-        "subprocess.run", lambda *a, **kw: MagicMock(stdout=path.encode() + b"\0")
+        "subprocess.run",
+        lambda *a, **kw: MagicMock(
+            stdout=path.encode() + b"\0", returncode=0, stderr=b""
+        ),
     )
     assert list(phone.paths()) == [path]
     process = MagicMock()
@@ -345,7 +348,7 @@ def test_adb_listing_and_quoting(monkeypatch):
         assert size == 3 and modified == 1560000000
     import shlex
 
-    assert shlex.split(mock.call_args.args[0][-1]) == ["cat", path]
+    assert shlex.split(mock.call_args.args[0][-1])[-2:] == ["cat", path]
     assert phone.info()["Model"] == "ok"
 
 

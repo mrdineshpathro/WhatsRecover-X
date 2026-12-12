@@ -40,4 +40,28 @@ def test_workflow(tree, monkeypatch):
     assert window.model.rowCount() == 2
     window.nav.setCurrentRow(5)
     assert window.model.rowCount() == 1
+    window.nav.setCurrentRow(2)
+    window.extensions.setText("jpg")
+    window.low.setText("1")
+    window.high.setText("50000")
+    window.consent.setChecked(True)
+    window.scan()
+    end = time.monotonic() + 12
+    while window.jobs and time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.01)
+    assert len(window.rows) == 2, window.status.text()
+    window.search.setText("Sent")
+    assert window.model.rowCount() == 1
+    path = tree.parent / "inventory.json"
+    monkeypatch.setattr(W.QFileDialog, "getSaveFileName", lambda *args: (str(path), ""))
+    window.save_scan()
+    end = time.monotonic() + 12
+    while window.jobs and time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.01)
+    import json
+
+    report = json.loads(path.read_text(encoding="utf8"))
+    assert [row["record"] for row in report] == ["file", "file", "root"]
     window.close()

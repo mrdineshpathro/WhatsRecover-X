@@ -6,7 +6,7 @@
 
 **Advanced WhatsApp Recovery & Backup Analysis Toolkit**
 
-`1.0.0` · `Python 3.10+` · `MIT` · `Authorized devices only`
+`1.1.0` · `Python 3.10+` · `MIT` · `Authorized devices only`
 
 [Install](#install) · [First recovery](#first-recovery) · [CLI](#cli) · [Build](docs/BUILD.md) · [Security](SECURITY.md)
 
@@ -64,16 +64,29 @@ The scripts ask before installing dependencies. They use `~/.local/share/wa-reco
 4. Open **Recovery results**. Filter by path, type, minimum bytes or modified date. Double-click a row for metadata and supported previews. Use Ctrl/Shift or **All** to select. Choose **Recover selection** and an empty folder **outside the source**. ZIP can use a new passphrase; blank means unencrypted.
 5. Check **History & reports** for `Verified`, `Already verified` or `Failed`. Keep the original until you independently confirm the copies. Disable debugging or revoke the computer's authorization when finished.
 
-ADB scans only these roots if present:
+### Permission-aware Android scanning
+
+`wa-recoverx roots` shows which standard directories are visible and readable, plus public volume IDs where Android exposes them. The scanner probes both internal mount names and deduplicates equivalent locations. By default only the following shared-storage trees are eligible:
 
 ```text
-/sdcard/Android/media/com.whatsapp/WhatsApp/
-/sdcard/Android/media/com.whatsapp.w4b/WhatsApp Business/
-/sdcard/WhatsApp/
-/sdcard/WhatsApp Business/
+/sdcard/Android/media/com.whatsapp/             /storage/emulated/0/Android/media/com.whatsapp/
+/sdcard/Android/media/com.whatsapp.w4b/         /storage/emulated/0/Android/media/com.whatsapp.w4b/
+/sdcard/WhatsApp/                               /storage/emulated/0/WhatsApp/
+/sdcard/WhatsApp Business/                      /storage/emulated/0/WhatsApp Business/
 ```
 
-For SD cards, use an authorized mounted path or the companion. The app never asks for your WhatsApp account password, PIN, OTP, private keys or Google credentials.
+To add a removable card or a dedicated export folder, use **New scan → Additional approved Android directories** (one absolute path per line) or repeat `--approve-root`. Use the actual volume ID from your device, not the example below. Permission to scan a directory includes its hidden and nested files. Do not approve a mixed-use folder.
+
+```sh
+wa-recoverx roots --serial SERIAL
+wa-recoverx scan --serial SERIAL --approve-root '/storage/1234-ABCD/WhatsApp' --approve-root '/sdcard/Download/Chat exports'
+wa-recoverx scan --serial SERIAL --extensions jpg,png,webp --from-date 2025-01-01 --to-date 2025-12-31 --min-bytes 1024 --max-bytes 5000000
+wa-recoverx scan --serial SERIAL --incremental --config config/scan.json
+wa-recoverx search --evidence 'Status'
+wa-recoverx scan-report --output inventory.json
+```
+
+**Root access** and **Scan report** in Recovery results use the selected scan, not the recovery history. See [scanner guide](docs/SCANNER.md) for approval rules, filtering, retry behavior, classifications and limitations. The app never asks for your WhatsApp account password, PIN, OTP, private keys or Google credentials.
 
 ## CLI
 
@@ -106,7 +119,7 @@ Numbers are examples. Use `scans` and `search` to obtain actual scan and file ID
 ### Scan and recovery semantics
 
 - **Full** inventories regular files recursively, including surviving Sent, received, downloaded and thumbnail directories. Paths are evidence, not proof of who sent a file. **Quick** skips unknown categories but still hashes files. **Deep** also decodes supported images, records selected EXIF fields and a visual hash, and probes supported AV containers when FFprobe is installed. `--media`, `--backups`, `--quick`, `--deep` and `--incremental` are mutually exclusive. `--business` limits ADB roots only.
-- **Incremental** reuses prior folder records with equal size and modification time. These can be stale; use a full scan for assurance. New exports verify SHA-256. Re-run folder recovery after interruption: identical completed files are verified and skipped. Conflicts are never overwritten; use a new destination for changed files. Resume is per file, not byte offsets. `--organize` groups by category rather than retaining relative paths.
+- **Incremental** reuses prior records for the same folder or ADB serial and equivalent path when size and modification time match. Cached hashes are marked with their originating scan ID. These can be stale; use a full scan for assurance. New exports verify SHA-256. Re-run folder recovery after interruption: identical completed files are verified and skipped. Conflicts are never overwritten; use a new destination for changed files. Resume is per file, not byte offsets. `--organize` groups by category rather than retaining relative paths.
 - **Duplicates** groups nonempty files with equal SHA-256. `--similar` groups equal 8×8 average hashes from Deep scans; these are only leads. **Compare** returns older content with no identical hash in the newer index, not a deletion verdict. Omit `--backups` to compare all categories. Inspect unreadable files and scan scope before drawing conclusions.
 - **Formats:** JPEG, PNG, WebP, GIF, HEIC, AVIF, MP4, MOV, MKV, OPUS, OGG, MP3, M4A, PDF, Office files, text, ZIP, CRYPT variants and other regular files can be copied. Extension, path and signature checks are heuristic. Some formats are copy/metadata only. Empty, damaged and unreadable are distinct. An export can be byte-perfect but still corrupt.
 - **Reports** include the entire local recovery history, not just the last scan. HTML, JSON, CSV, PDF, TXT and XLSX use the output suffix. They include paths, scan/file IDs, size, metadata, hashes, status, errors and UTC export time. Modified time is Unix seconds. Reports are plaintext; store privately. For full Unicode use JSON or HTML rather than PDF's built-in font.
@@ -159,7 +172,7 @@ flowchart LR
 
 ## FAQ and troubleshooting
 
-- **Unauthorized, offline or missing device?** Check `adb devices`, reconnect with a known data cable and accept Android's prompt. Check OEM drivers on Windows and USB/udev access on Linux. Do not run the app as root. If a device disappears, reconnect, recheck authorization and retry. Detection refreshes; interrupted operations do not silently restart.
+- **Unauthorized, offline or missing device?** Check `adb devices`, reconnect with a known data cable and accept Android's prompt. Check OEM drivers on Windows and USB/udev access on Linux. Do not run the app as root. If a device disappears, reconnect, recheck authorization and retry. The scanner retries an interrupted read once on the same authorized serial. Review partial results and re-run the scan if it remains offline.
 - **No files?** A missing or restricted directory is not evidence of deletion. Check the selected profile, Business root, storage mode or a user-exported folder. MTP visibility varies by OEM.
 - **Qt fails to load?** Run `wa-recoverx doctor`, install system graphics/XCB libraries from `install.sh` and use a graphical session. Preview depends on Qt codecs. A missing preview does not prevent a verified copy.
 - **Remove local data?** Close the GUI and run `wa-recoverx purge`. This removes the SQLite index/history, not exports, reports or originals. See [SECURITY.md](SECURITY.md) for other artifacts. Linux uninstall: `./uninstall.sh`. On Windows remove the app venv and its user PATH entry.

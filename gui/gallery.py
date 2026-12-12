@@ -13,7 +13,16 @@ from core.storage_scanner import source, stream
 
 
 class Files(C.QAbstractTableModel):
-    columns = ("rel", "kind", "size", "status", "modified", "id")
+    columns = (
+        "rel",
+        "kind",
+        "size",
+        "status",
+        "modified",
+        "id",
+        "classification",
+        "flags",
+    )
 
     def __init__(self):
         super().__init__()

@@ -5,10 +5,13 @@ import mimetypes
 import re
 import shutil
 import subprocess
+import zipfile
 from pathlib import Path
 
 import filetype
 from PIL import ExifTags, Image
+
+from core.chat_parser import HEADER, LIMIT
 
 TYPES = {
     "images": "jpg jpeg png heic webp bmp tif tiff avif",
@@ -37,6 +40,34 @@ def kind(path: str) -> str:
     return next((k for k, v in TYPES.items() if ext in v.split()), "other")
 
 
+def chat_header(path: Path) -> bool:
+    """Recognize a numeric message header without extracting chat contents."""
+    try:
+        if path.suffix.lower() == ".zip":
+            with zipfile.ZipFile(path) as z:
+                texts = [i for i in z.infolist() if i.filename.lower().endswith(".txt")]
+                if (
+                    len(texts) != 1
+                    or texts[0].file_size > LIMIT
+                    or texts[0].compress_type not in (0, 8)
+                ):
+                    return False
+                with z.open(texts[0]) as f:
+                    sample = f.read(65536)
+        else:
+            with path.open("rb") as f:
+                sample = f.read(65536)
+        lines = (
+            sample.decode("utf-8-sig", errors="replace")
+            .replace("\u200e", "")
+            .replace("\u200f", "")
+            .splitlines()
+        )
+        return any(HEADER.match(line) for line in lines[:10])
+    except (zipfile.BadZipFile, RuntimeError, ValueError, EOFError, OSError):
+        return False
+
+
 def inspect(path: Path, category: str, deep: bool) -> tuple:
     if not path.stat().st_size:
         return "", "Empty", "", ""
@@ -57,6 +88,8 @@ def inspect(path: Path, category: str, deep: bool) -> tuple:
         and ext not in {".docx", ".xlsx", ".pptx", ".opus", ".m4a", ".ogg"}
     ):
         status = "Signature mismatch"
+    if ext in (".txt", ".zip") and chat_header(path):
+        status = "Exported chat"
     if ext == ".pdf" and not sig:
         status = "Suspect PDF header"
     if category in {"images", "stickers", "animations", "thumbnails"} and ext not in {
