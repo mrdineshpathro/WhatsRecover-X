@@ -16,8 +16,9 @@ from ai.ollama_client import ask, ocr
 from core import adb_manager as adb
 from core.media_repair import repair
 from core.recovery_engine import recover
+from core.scan_options import Filters
 from core.storage_scanner import Control, duplicates, inventory, source
-from database.index import files, history, query
+from database.index import files, history, query, roots, scan_report
 from gui.gallery import Files, Preview, prepare, thumbnail
 from reports.writer import FORMATS, write
 
@@ -175,12 +176,30 @@ class Window(W.QMainWindow):
         )
         self.business = W.QCheckBox("Business only (ADB)")
         scan.addWidget(self.business)
+        self.grants = W.QPlainTextEdit()
+        self.grants.setMaximumHeight(72)
+        self.grants.setPlaceholderText(
+            "Additional approved Android directories • one per line, e.g. /storage/1234-ABCD/WhatsApp or /sdcard/Download/Chats"
+        )
+        scan.addWidget(self.grants)
+        button(scan, "Check device roots & SD volumes", self.probe)
+        ranges = line(scan)
+        self.extensions = field(ranges, "Extensions: jpg,png")
+        self.since = field(ranges, "From YYYY-MM-DD")
+        self.until = field(ranges, "Through YYYY-MM-DD")
+        sizes = line(scan)
+        self.low = field(sizes, "Minimum bytes")
+        self.high = field(sizes, "Maximum bytes")
         notice = W.QLabel(
             "Files are read and hashed locally. Phone scans temporarily copy each file for inspection. The index retains paths and metadata, not media contents."
         )
         notice.setWordWrap(True)
         scan.addWidget(notice)
         self.consent = W.QCheckBox("I am authorized to read this source")
+        self.phones.activated.connect(lambda _: self.consent.setChecked(False))
+        self.grants.textChanged.connect(lambda: self.consent.setChecked(False))
+        self.folder.textChanged.connect(lambda: self.consent.setChecked(False))
+        self.business.toggled.connect(lambda _: self.consent.setChecked(False))
         scan.addWidget(self.consent)
         button(scan, "Start scan", self.scan, True)
         scan.addStretch()
@@ -188,10 +207,12 @@ class Window(W.QMainWindow):
         row = line(results)
         self.scans = combo(row, [])
         self.scans.currentIndexChanged.connect(self.load)
+        button(row, "Root access", self.access_log)
+        button(row, "Scan report…", self.save_scan)
         self.count = W.QLabel()
         row.addWidget(self.count)
         row = line(results)
-        self.search = field(row, "Search paths")
+        self.search = field(row, "Paths or evidence")
         self.kind = combo(row, ["All types"])
         self.after = field(row, "From YYYY-MM-DD")
         self.minimum = field(row, "Min bytes")
@@ -342,10 +363,10 @@ class Window(W.QMainWindow):
 
     def toggle(self):
         if self.control.gate.is_set():
-            self.control.gate.clear()
+            self.control.pause()
             self.pause.setText("Resume")
         else:
-            self.control.gate.set()
+            self.control.resume()
             self.pause.setText("Pause")
 
     @C.Slot(int, int, float)
@@ -376,6 +397,8 @@ class Window(W.QMainWindow):
                 self.phones.addItem(serial + "   •   " + state, serial)
             if selected in data:
                 self.phones.setCurrentIndex(self.phones.findData(selected))
+            if selected != self.phones.currentData() and not self.folder.text():
+                self.consent.setChecked(False)
             self.connection.setText(
                 f"{list(data.values()).count('device')} authorized   /   {len(data)} connected"
             )
@@ -395,6 +418,60 @@ class Window(W.QMainWindow):
         if path := W.QFileDialog.getExistingDirectory(self, "Choose source"):
             self.folder.setText(path)
 
+    def extra_roots(self):
+        return tuple(r for r in self.grants.toPlainText().splitlines() if r)
+
+    def probe(self):
+        if not self.consent.isChecked():
+            return self.status.setText("Confirm authorization first")
+        serial = self.phones.currentData()
+        extra = self.extra_roots()
+        business = self.business.isChecked()
+
+        def work(_):
+            phone = adb.Phone(serial, extra, business)
+            result = "\n".join(
+                f"{state}   {path}" for path, state in phone.discover().items()
+            )
+            try:
+                volumes = ", ".join(phone.volumes()) or "None reported"
+            except OSError:
+                volumes = "Unavailable"
+            return result + "\nPublic mounts (not automatically scanned): " + volumes
+
+        self.job(work, lambda msg: self.show_access(msg))
+
+    def show_access(self, text):
+        dialog = W.QMessageBox(self)
+        dialog.setWindowTitle("Device root access")
+        dialog.setTextFormat(C.Qt.PlainText)
+        dialog.setText(text)
+        dialog.exec()
+
+    def access_log(self):
+        self.show_access(
+            "\n".join(
+                f"{r['access']}   {r['path']}" for r in roots(self.scans.currentData())
+            )
+            or "No device probes recorded for this scan."
+        )
+
+    def save_scan(self):
+        sid = self.scans.currentData()
+        if not sid:
+            return self.status.setText("Select a scan first")
+        path = W.QFileDialog.getSaveFileName(
+            self,
+            "Save scan report",
+            f"scan-{sid}.html",
+            "Reports (*.json *.csv *.html *.pdf)",
+        )[0]
+        if path:
+            self.job(
+                lambda _: write(scan_report(sid), Path(path)),
+                lambda p: self.status.setText(str(p)),
+            )
+
     def scan(self):
         if not self.consent.isChecked():
             return self.status.setText("Confirm authorization first")
@@ -407,9 +484,26 @@ class Window(W.QMainWindow):
             self.mode.currentText().lower(),
             self.workers.value(),
         )
+        try:
+            filters = Filters.load(
+                extensions=self.extensions.text(),
+                from_date=self.since.text(),
+                to_date=self.until.text(),
+                min_bytes=int(self.low.text() or 0),
+                max_bytes=int(self.high.text()) if self.high.text() else None,
+            )
+        except ValueError as error:
+            return self.status.setText(str(error))
+        extra = self.extra_roots()
         self.consent.setChecked(False)
         self.job(
-            lambda cb: inventory(*args, progress=cb, control=self.control),
+            lambda cb: inventory(
+                *args,
+                progress=cb,
+                control=self.control,
+                filters=filters,
+                extra_roots=extra,
+            ),
             self.scanned,
             controllable=True,
         )
@@ -417,6 +511,10 @@ class Window(W.QMainWindow):
     def scanned(self, sid):
         self.refresh()
         self.nav.setCurrentRow(3)
+        if query("select status from scans where id=?", sid)[0]["status"] != "Complete":
+            self.status.setText(
+                "Incomplete scan • check Root access and unreadable files"
+            )
 
     def refresh(self):
         self.scans.blockSignals(True)
@@ -504,7 +602,8 @@ class Window(W.QMainWindow):
             )
             and (index != 5 or r["kind"] == "backups")
             and (self.kind.currentIndex() <= 0 or r["kind"] == kind)
-            and q in r["rel"].casefold()
+            and q
+            in (r["rel"] + " " + r["flags"] + " " + r["classification"]).casefold()
             and minimum <= r["size"]
             and (after is None or (r["modified"] or 0) >= after)
         ]

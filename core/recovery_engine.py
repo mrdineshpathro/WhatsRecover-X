@@ -12,6 +12,8 @@ from database.index import db, now, query
 
 
 def safe(part: str) -> str:
+    if part.lower() in {".statuses", ".thumbnails", ".nomedia"}:
+        return part
     name = (
         re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", part).strip(" .")[:100].rstrip(" .")
         or "_"

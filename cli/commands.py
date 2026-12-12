@@ -20,9 +20,10 @@ from core.archives import unpack
 from core.chat_parser import old_messages, read_chat
 from core.media_repair import repair as fix
 from core.recovery_engine import recover as export
+from core.scan_options import Filters
 from core.storage_scanner import duplicates as grouped
 from core.storage_scanner import inventory, missing, source
-from database.index import files, history, home, query
+from database.index import files, history, home, query, roots, scan_report
 from reports.writer import write
 
 app = typer.Typer(
@@ -35,11 +36,22 @@ console = Console()
 
 def show(rows):
     table = Table(
-        "ID", "Category", "Bytes", "Status", "Relative path", header_style="bold cyan"
+        "ID",
+        "Category",
+        "Bytes",
+        "Status",
+        "Evidence",
+        "Relative path",
+        header_style="bold cyan",
     )
     for r in rows:
         table.add_row(
-            str(r["id"]), r["kind"], str(r["size"]), r["status"], Text(r["rel"])
+            str(r["id"]),
+            r["kind"],
+            str(r["size"]),
+            r["status"],
+            Text(r["classification"] + " " + r["flags"]),
+            Text(r["rel"]),
         )
     console.print(table)
     console.print(f"{len(rows)} files • {sum(r['size'] for r in rows):,} bytes")
@@ -87,6 +99,30 @@ def device_info(serial: str = ""):
     console.print(adb.Phone(choose(serial)).info())
 
 
+@app.command("roots")
+def storage_roots(
+    serial: str = "",
+    business: bool = False,
+    approve_root: list[str] = typer.Option(None, "--approve-root"),
+):
+    """Probe directories without listing files. Show mounted public volume IDs."""
+    phone = adb.Phone(choose(serial), tuple(approve_root or ()), business)
+    for path, state in phone.discover().items():
+        console.print(Text(f"{state:12} {path}"))
+    try:
+        volumes = phone.volumes()
+    except OSError:
+        console.print("Public volume discovery unavailable")
+    else:
+        console.print("Public mounts (not automatically scanned):", volumes)
+
+
+@app.command("scan-report")
+def inventory_report(scan: int = 0, output: Path = Path("scan.html")):
+    """Export scan evidence and root access results without copying any files."""
+    console.print(write(scan_report(scan), output))
+
+
 @app.command()
 def scan(
     folder: Path | None = None,
@@ -98,6 +134,18 @@ def scan(
     media: bool = False,
     backups: bool = False,
     workers: int = typer.Option(3, min=1, max=16),
+    approve_root: list[str] = typer.Option(
+        None,
+        "--approve-root",
+        help="Explicit Android directory grant for this scan. Repeat for additional directories.",
+    ),
+    extensions: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+    min_bytes: int | None = None,
+    max_bytes: int | None = None,
+    reconnect_seconds: int | None = None,
+    config: Path | None = None,
 ):
     """Index an owned folder, mounted MTP path or authorized Android device."""
     modes = [
@@ -113,6 +161,15 @@ def scan(
     ]
     if len(modes) > 1 or (folder and (serial or business)):
         raise ValueError("Choose one source and one scan mode")
+    filters = Filters.load(
+        config,
+        extensions=extensions,
+        from_date=from_date,
+        to_date=to_date,
+        min_bytes=min_bytes,
+        max_bytes=max_bytes,
+        reconnect_seconds=reconnect_seconds,
+    )
     if not folder:
         serial = choose(serial)
     sid = progress_call(
@@ -123,9 +180,16 @@ def scan(
         business,
         next(iter(modes), "full"),
         workers,
+        extra_roots=tuple(approve_root or ()),
+        filters=filters,
     )
     rows = files(sid)
-    console.print(f"Scan {sid}: {len(rows)} files")
+    status = query("select status from scans where id=?", sid)[0]["status"]
+    console.print(f"Scan {sid}: {len(rows)} files • {status}")
+    for root in roots(sid):
+        console.print(Text(f"{root['access']:12} {root['path']}"))
+    if status == "No accessible roots":
+        raise PermissionError(adb.HELP)
     console.print(Counter(r["status"] for r in rows))
     console.print(Counter(r["kind"] for r in rows))
 
@@ -141,6 +205,7 @@ def search(
     scan: int = 0,
     kind: str = typer.Option("", "--type"),
     damaged: bool = False,
+    evidence: str = "",
 ):
     show(
         [
@@ -148,7 +213,12 @@ def search(
             for r in files(scan)
             if text.casefold() in r["rel"].casefold()
             and (not kind or kind == r["kind"])
-            and (not damaged or r["status"] not in ("Existing", "Encrypted backup"))
+            and evidence.casefold()
+            in (r["classification"] + " " + r["flags"]).casefold()
+            and (
+                not damaged
+                or r["status"] not in ("Existing", "Encrypted backup", "Exported chat")
+            )
         ]
     )
 
