@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 280" width="1120" height="280" role="img" aria-labelledby="title desc">
+  <title id="title">WA-RecoverX</title>
+  <desc id="desc">Offline WhatsApp recovery and backup analysis. A phone connects to a verified file.</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="0.3">
+      <stop stop-color="#07121e"/><stop offset="1" stop-color="#102945"/>
+    </linearGradient>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M28 0H0V28" fill="none" stroke="#81bfff" stroke-opacity=".09"/>
+    </pattern>
+    <clipPath id="edge"><rect width="1120" height="280" rx="24"/></clipPath>
+  </defs>
+  <g clip-path="url(#edge)">
+    <rect width="1120" height="280" fill="url(#bg)"/>
+    <rect width="1120" height="280" fill="url(#grid)"/>
+    <g fill="none" stroke="#408ad5" stroke-opacity=".26">
+      <circle cx="914" cy="140" r="112"/><circle cx="914" cy="140" r="154"/>
+      <circle cx="914" cy="140" r="196" stroke-dasharray="4 9"/>
+    </g>
+    <g font-family="DejaVu Sans, Arial, sans-serif">
+      <circle cx="65" cy="60" r="6" fill="#42edac"/>
+      <text x="86" y="66" font-size="16" letter-spacing="3" font-weight="bold" fill="#69edbd">OFFLINE  /  ANDROID</text>
+      <text x="54" y="158" font-size="84" letter-spacing="-4" font-weight="bold" fill="#f1f8ff">WA-Recover<tspan fill="#42edac">X</tspan></text>
+      <text x="60" y="214" font-size="25" fill="#c0d9f4">WhatsApp recovery &amp; backup analysis</text>
+    </g>
+    <g stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <rect x="808" y="45" width="112" height="190" rx="20" stroke="#8cc7ff" stroke-width="4" fill="#0b1b31"/>
+      <path d="M848 60h32m-26 160h20" stroke="#8cc7ff" stroke-width="5"/>
+      <path d="M840 118a32 32 0 1 1-6 31m6-47v18h-17" stroke="#42edac" stroke-width="7"/>
+      <path d="m854 128 21 21m-21 0 21-21" stroke="#449bff" stroke-width="7"/>
+      <path d="M921 140h46" stroke="#42edac" stroke-width="4" stroke-dasharray="3 8"/>
+      <path d="M968 92h55l26 26v70h-81z" stroke="#91ceff" stroke-width="4" fill="#102d4d"/>
+      <path d="M1023 93v25h25" stroke="#91ceff" stroke-width="4"/>
+      <path d="m990 145 13 13 24-26" stroke="#42edac" stroke-width="7"/>
+    </g>
+  </g>
+</svg>
