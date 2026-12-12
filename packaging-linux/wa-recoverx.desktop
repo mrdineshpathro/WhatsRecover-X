@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=WA-RecoverX
+Exec=wa-recoverx gui
+Icon=wa-recoverx
+Categories=Utility;
+Terminal=false
