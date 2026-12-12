@@ -1,0 +1,9 @@
+Package: wa-recoverx
+Version: 1.0.0
+Section: utils
+Priority: optional
+Architecture: amd64
+Maintainer: Dinesh Pathro <mrdineshpathro@users.noreply.github.com>
+Depends: libgl1, libegl1, libxkbcommon-x11-0, libxcb-cursor0, libdbus-1-3, libxcb-icccm4, libxcb-keysyms1
+Recommends: adb, ffmpeg, tesseract-ocr
+Description: Offline WhatsApp shared storage recovery and analysis

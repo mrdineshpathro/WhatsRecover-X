@@ -1,0 +1,25 @@
+[build-system]
+requires = ['setuptools>=77']
+build-backend = 'setuptools.build_meta'
+[project]
+name = 'wa-recoverx'
+version = '1.0.0'
+description = 'Authorized offline WhatsApp shared storage recovery and analysis'
+requires-python = '>=3.10'
+readme = 'README.md'
+license = 'MIT'
+license-files = ['LICENSE']
+dependencies = ['typer>=0.16','rich>=13','Pillow>=10','reportlab>=4','openpyxl>=3.1','pyzipper>=0.4.0','psutil>=5','filetype>=1.2']
+[project.optional-dependencies]
+gui = ['PySide6>=6.7']
+dev = ['pytest','ruff','build','pyinstaller']
+[project.scripts]
+wa-recoverx = 'cli.commands:main'
+[tool.setuptools]
+packages = ['core','database','cli','gui','reports','ai']
+[tool.ruff]
+target-version = 'py310'
+[tool.pytest.ini_options]
+pythonpath = ['.']
+[tool.ruff.lint]
+select = ['E4','E7','E9','F','I','UP']
